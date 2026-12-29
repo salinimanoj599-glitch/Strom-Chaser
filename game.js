@@ -218,37 +218,142 @@
     return `${mins}:${secs}`;
   }
 
-  function setMode(nextMode) {
-    state.mode = nextMode;
+  function showEl(el, visible) {
+    if (!el) return;
+    el.classList.toggle("hidden", !visible);
+  }
 
-    if (nextMode === "menu") {
-      overlay.classList.remove("hidden");
-      hud.classList.add("hidden");
-      startBtn.textContent = "START";
-    } else if (nextMode === "playing") {
-      overlay.classList.add("hidden");
-      hud.classList.remove("hidden");
-      hudStatus.textContent = "ACTIVE";
-    } else if (nextMode === "paused") {
-      overlay.classList.remove("hidden");
-      hud.classList.remove("hidden");
-      hudStatus.textContent = "PAUSED";
-      startBtn.textContent = "RESUME";
+  function renderUIForState() {
+    const m = state.mode;
+    hudLevel.textContent = `${state.currentLevel} / ${TOTAL_LEVELS}`;
+    hudStatus.textContent = m.replace("_", " ");
+    hudTime.textContent = formatTime(state.elapsed);
+
+    // Default visibility reset
+    showEl(overlay, m !== STATES.PLAYING);
+    showEl(hud, m === STATES.PLAYING || m === STATES.PAUSED);
+    showEl(levelGrid, m === STATES.LEVEL_SELECT);
+
+    showEl(startBtn, false);
+    showEl(resumeBtn, false);
+    showEl(nextLevelBtn, false);
+    showEl(restartBtn, false);
+    showEl(levelSelectBtn, false);
+    showEl(mainMenuBtn, false);
+
+    if (m === STATES.TITLE) {
+      overlayTitle.textContent = "STORM CHASER";
+      overlaySubtitle.textContent = "Survive the storm. Reach the shelters.";
+      overlayHint.textContent = "Press Space or Enter to start";
+      showEl(startBtn, true);
+      showEl(levelSelectBtn, true);
+    } else if (m === STATES.LEVEL_SELECT) {
+      overlayTitle.textContent = "LEVEL SELECT";
+      overlaySubtitle.textContent = "Choose a storm zone to begin.";
+      overlayHint.textContent = "Press Esc to return to Main Menu";
+      showEl(mainMenuBtn, true);
+    } else if (m === STATES.PAUSED) {
+      overlayTitle.textContent = "PAUSED";
+      overlaySubtitle.textContent = `Level ${state.currentLevel} • Time ${formatTime(state.elapsed)}`;
+      overlayHint.textContent = "Press P or Esc to resume";
+      showEl(resumeBtn, true);
+      showEl(restartBtn, true);
+      showEl(levelSelectBtn, true);
+      showEl(mainMenuBtn, true);
+    } else if (m === STATES.LEVEL_COMPLETE) {
+      overlayTitle.textContent = "LEVEL COMPLETE";
+      overlaySubtitle.textContent = `Level ${state.currentLevel} cleared in ${formatTime(state.elapsed)}`;
+      overlayHint.textContent = "Press Enter for next level";
+      if (state.currentLevel < TOTAL_LEVELS) {
+        showEl(nextLevelBtn, true);
+      }
+      showEl(restartBtn, true);
+      showEl(levelSelectBtn, true);
+      showEl(mainMenuBtn, true);
+    } else if (m === STATES.GAME_OVER) {
+      overlayTitle.textContent = "GAME OVER";
+      overlaySubtitle.textContent = `Caught in the storm on Level ${state.currentLevel}`;
+      overlayHint.textContent = "Press Enter or Space to restart";
+      showEl(restartBtn, true);
+      showEl(levelSelectBtn, true);
+      showEl(mainMenuBtn, true);
+    } else if (m === STATES.VICTORY) {
+      overlayTitle.textContent = "VICTORY";
+      overlaySubtitle.textContent = "All storm zones survived!";
+      overlayHint.textContent = "Press Enter to play again";
+      showEl(restartBtn, true);
+      showEl(levelSelectBtn, true);
+      showEl(mainMenuBtn, true);
     }
   }
 
-  function startOrResume() {
-    if (state.mode === "menu") {
-      state.elapsed = 0;
+  function transitionTo(nextState) {
+    if (!Object.values(STATES).includes(nextState)) {
+      console.warn(`Storm Chaser: Unknown state "${nextState}".`);
+      return false;
     }
-    setMode("playing");
+    if (nextState === state.mode) {
+      return false;
+    }
+    const allowed = ALLOWED_TRANSITIONS[state.mode] || [];
+    if (!allowed.includes(nextState)) {
+      console.warn(`Storm Chaser: Blocked invalid transition ${state.mode} -> ${nextState}.`);
+      return false;
+    }
+    state.mode = nextState;
+    renderUIForState();
+    return true;
+  }
+
+  function startLevel(levelNumber) {
+    const level = Math.min(Math.max(1, levelNumber), TOTAL_LEVELS);
+    state.currentLevel = level;
+    state.elapsed = 0;
+    state.keys.clear();
+    buildScene();
+    transitionTo(STATES.PLAYING);
+  }
+
+  function resumeGame() {
+    if (state.mode === STATES.PAUSED) {
+      transitionTo(STATES.PLAYING);
+    }
+  }
+
+  function restartLevel() {
+    state.elapsed = 0;
+    state.keys.clear();
+    buildScene();
+    if (state.mode === STATES.PLAYING) {
+      renderUIForState();
+      return;
+    }
+    transitionTo(STATES.PLAYING);
+  }
+
+  function nextLevel() {
+    if (state.mode !== STATES.LEVEL_COMPLETE) return;
+    if (state.currentLevel < TOTAL_LEVELS) {
+      startLevel(state.currentLevel + 1);
+    } else {
+      transitionTo(STATES.VICTORY);
+    }
+  }
+
+  function openLevelSelect() {
+    transitionTo(STATES.LEVEL_SELECT);
+  }
+
+  function goToMainMenu() {
+    state.keys.clear();
+    transitionTo(STATES.TITLE);
   }
 
   function togglePause() {
-    if (state.mode === "playing") {
-      setMode("paused");
-    } else if (state.mode === "paused") {
-      setMode("playing");
+    if (state.mode === STATES.PLAYING) {
+      transitionTo(STATES.PAUSED);
+    } else if (state.mode === STATES.PAUSED) {
+      transitionTo(STATES.PLAYING);
     }
   }
 
@@ -270,8 +375,8 @@
   }
 
   function update(dt) {
-    // Ambient storm atmosphere runs in every state except paused
-    if (state.mode !== "paused") {
+    // Ambient storm atmosphere runs in every state except PAUSED
+    if (state.mode !== STATES.PAUSED) {
       const windX = -150;
       for (const drop of state.rain) {
         drop.x += windX * dt;
@@ -319,7 +424,7 @@
       }
     }
 
-    if (state.mode === "playing") {
+    if (state.mode === STATES.PLAYING) {
       state.elapsed += dt;
       hudTime.textContent = formatTime(state.elapsed);
     }
@@ -643,22 +748,52 @@
     resizeObserver.observe(canvas);
   }
   window.addEventListener("resize", resize);
-  startBtn.addEventListener("click", startOrResume);
+  startBtn.addEventListener("click", () => startLevel(state.currentLevel));
+  resumeBtn.addEventListener("click", resumeGame);
+  nextLevelBtn.addEventListener("click", nextLevel);
+  restartBtn.addEventListener("click", restartLevel);
+  levelSelectBtn.addEventListener("click", openLevelSelect);
+  mainMenuBtn.addEventListener("click", goToMainMenu);
+  hudPauseBtn.addEventListener("click", togglePause);
+
+  for (const btn of levelButtons) {
+    btn.addEventListener("click", () => {
+      const level = Number(btn.getAttribute("data-level")) || 1;
+      startLevel(level);
+    });
+  }
 
   window.addEventListener("keydown", (event) => {
     state.keys.add(event.code);
 
-    if (event.code === "KeyP" || event.code === "Escape") {
+    if (event.code === "Escape") {
+      if (state.mode === STATES.PLAYING || state.mode === STATES.PAUSED) {
+        togglePause();
+      } else if (state.mode === STATES.LEVEL_SELECT) {
+        goToMainMenu();
+      }
+      return;
+    }
+
+    if (event.code === "KeyP") {
       togglePause();
       return;
     }
 
-    if (
-      (event.code === "Space" || event.code === "Enter") &&
-      (state.mode === "menu" || state.mode === "paused")
-    ) {
-      event.preventDefault();
-      startOrResume();
+    if (event.code === "Space" || event.code === "Enter") {
+      if (state.mode === STATES.TITLE) {
+        event.preventDefault();
+        startLevel(state.currentLevel);
+      } else if (state.mode === STATES.PAUSED) {
+        event.preventDefault();
+        resumeGame();
+      } else if (state.mode === STATES.LEVEL_COMPLETE) {
+        event.preventDefault();
+        nextLevel();
+      } else if (state.mode === STATES.GAME_OVER || state.mode === STATES.VICTORY) {
+        event.preventDefault();
+        restartLevel();
+      }
     }
   });
 
@@ -676,6 +811,6 @@
 
   // Boot
   resize();
-  setMode("menu");
+  renderUIForState();
   startLoop();
 })();
