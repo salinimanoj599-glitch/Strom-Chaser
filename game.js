@@ -55,6 +55,14 @@
     [STATES.VICTORY]: [STATES.PLAYING, STATES.LEVEL_SELECT, STATES.TITLE],
   });
 
+  const {
+    createPlayerModel,
+    syncPlayerBounds,
+    createShelterModel,
+    isPointInSafeZone,
+    isPointNearEntrance,
+  } = window.StormModels;
+
   const state = {
     mode: STATES.TITLE,
     currentLevel: 1,
@@ -69,17 +77,7 @@
     lightningBolt: null,
     keys: new Set(),
     touchDirs: new Set(),
-    player: {
-      x: 0,
-      y: 0,
-      vx: 0,
-      vy: 0,
-      r: 14,
-      speed: 240,
-      accel: 12,
-      facingX: 1,
-      facingY: 0,
-    },
+    player: createPlayerModel({ radius: 14, speed: 240, accel: 12 }),
     rain: [],
     clouds: [],
     shelters: [],
@@ -115,32 +113,35 @@
       alpha: 0.06 + Math.random() * 0.07,
     }));
 
-    // Shelter buildings with safe zone rings (distinct teal/amber palette)
+    // Shelter buildings using reusable data models
     state.shelters = [
-      {
+      createShelterModel({
+        id: "shelter-a",
         label: "SHELTER A",
         x: width * 0.18,
         y: playTop + playH * 0.38,
         w: 84,
         h: 54,
         safeRadius: 72,
-      },
-      {
+      }),
+      createShelterModel({
+        id: "shelter-b",
         label: "SHELTER B",
         x: width * 0.52,
         y: playTop + playH * 0.68,
         w: 96,
         h: 58,
         safeRadius: 78,
-      },
-      {
+      }),
+      createShelterModel({
+        id: "shelter-c",
         label: "SHELTER C",
         x: width * 0.82,
         y: playTop + playH * 0.34,
         w: 84,
         h: 54,
         safeRadius: 72,
-      },
+      }),
     ];
 
     // Readable terrain obstacles (boulders & downed debris)
@@ -383,29 +384,35 @@
     const p = state.player;
     const startShelter = state.shelters[0];
     if (startShelter) {
-      p.x = startShelter.x;
-      p.y = startShelter.y + startShelter.h * 0.5 + p.r + 10;
+      p.position.x = startShelter.entrance.cx;
+      p.position.y = startShelter.entrance.cy + p.dimensions.r + 12;
     } else {
-      p.x = state.width * 0.2;
-      p.y = state.height * 0.6;
+      p.position.x = state.width * 0.2;
+      p.position.y = state.height * 0.6;
     }
-    p.vx = 0;
-    p.vy = 0;
-    p.facingX = 1;
-    p.facingY = 0;
+    p.velocity.vx = 0;
+    p.velocity.vy = 0;
+    p.facing.x = 1;
+    p.facing.y = 0;
+    p.state = "idle";
+    p.visibility.visible = true;
+    p.visibility.alpha = 1;
     clampPlayer();
+    syncPlayerBounds(p);
   }
 
   function clampPlayer() {
     const p = state.player;
+    const r = p.dimensions.r;
     const horizonY = state.height * 0.28;
-    const minX = 10 + p.r;
-    const maxX = Math.max(minX, state.width - 10 - p.r);
-    const minY = horizonY + 8 + p.r;
-    const maxY = Math.max(minY, state.height - 10 - p.r);
+    const minX = 10 + r;
+    const maxX = Math.max(minX, state.width - 10 - r);
+    const minY = horizonY + 8 + r;
+    const maxY = Math.max(minY, state.height - 10 - r);
 
-    p.x = Math.min(Math.max(p.x, minX), maxX);
-    p.y = Math.min(Math.max(p.y, minY), maxY);
+    p.position.x = Math.min(Math.max(p.position.x, minX), maxX);
+    p.position.y = Math.min(Math.max(p.position.y, minY), maxY);
+    syncPlayerBounds(p);
   }
 
   function updatePlayer(dt) {
@@ -423,62 +430,88 @@
     if (len > 0) {
       ix /= len;
       iy /= len;
-      p.facingX = ix;
-      p.facingY = iy;
+      p.facing.x = ix;
+      p.facing.y = iy;
     }
 
     const targetVx = ix * p.speed;
     const targetVy = iy * p.speed;
     const blend = Math.min(1, p.accel * dt);
-    p.vx += (targetVx - p.vx) * blend;
-    p.vy += (targetVy - p.vy) * blend;
+    p.velocity.vx += (targetVx - p.velocity.vx) * blend;
+    p.velocity.vy += (targetVy - p.velocity.vy) * blend;
 
     // Snap tiny drift to zero
-    if (len === 0 && Math.hypot(p.vx, p.vy) < 1) {
-      p.vx = 0;
-      p.vy = 0;
+    const speedMag = Math.hypot(p.velocity.vx, p.velocity.vy);
+    if (len === 0 && speedMag < 1) {
+      p.velocity.vx = 0;
+      p.velocity.vy = 0;
     }
 
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
+    p.position.x += p.velocity.vx * dt;
+    p.position.y += p.velocity.vy * dt;
     clampPlayer();
+
+    // Update shelter occupancy and player state from pure data helpers
+    let inShelterZone = false;
+    for (const s of state.shelters) {
+      const inside = isPointInSafeZone(s, p.position.x, p.position.y);
+      const nearDoor = isPointNearEntrance(s, p.position.x, p.position.y, 16);
+      s.state = inside || nearDoor ? "occupied" : "open";
+      if (inside) inShelterZone = true;
+    }
+
+    if (inShelterZone) {
+      p.state = "sheltered";
+    } else if (len > 0 || speedMag >= 1) {
+      p.state = "moving";
+    } else {
+      p.state = "idle";
+    }
   }
 
   function drawPlayer() {
     const p = state.player;
-    ctx.save();
+    if (!p.visibility.visible) return;
 
-    // Soft visibility halo
-    const halo = ctx.createRadialGradient(p.x, p.y, p.r * 0.4, p.x, p.y, p.r * 2.1);
-    halo.addColorStop(0, "rgba(56, 189, 248, 0.35)");
-    halo.addColorStop(1, "rgba(56, 189, 248, 0)");
+    const { x, y } = p.position;
+    const r = p.dimensions.r;
+    const isSheltered = p.state === "sheltered";
+
+    ctx.save();
+    ctx.globalAlpha = p.visibility.alpha;
+
+    // Soft visibility halo (emerald when sheltered, cyan otherwise)
+    const haloColor = isSheltered ? "rgba(52, 211, 153, 0.4)" : "rgba(56, 189, 248, 0.35)";
+    const halo = ctx.createRadialGradient(x, y, r * 0.4, x, y, r * 2.1);
+    halo.addColorStop(0, haloColor);
+    halo.addColorStop(1, "rgba(0, 0, 0, 0)");
     ctx.fillStyle = halo;
     ctx.beginPath();
-    ctx.arc(p.x, p.y, p.r * 2.1, 0, Math.PI * 2);
+    ctx.arc(x, y, r * 2.1, 0, Math.PI * 2);
     ctx.fill();
 
     // Ground shadow
     ctx.fillStyle = "rgba(0, 0, 0, 0.4)";
     ctx.beginPath();
-    ctx.ellipse(p.x, p.y + p.r * 0.72, p.r * 0.85, p.r * 0.42, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, y + r * 0.72, r * 0.85, r * 0.42, 0, 0, Math.PI * 2);
     ctx.fill();
 
     // Player body (high-contrast storm jacket)
-    ctx.fillStyle = "#38bdf8";
+    ctx.fillStyle = isSheltered ? "#34d399" : "#38bdf8";
     ctx.strokeStyle = "#f0f9ff";
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+    ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
     // Facing visor / direction chevron
-    const angle = Math.atan2(p.facingY, p.facingX);
-    ctx.translate(p.x, p.y);
+    const angle = Math.atan2(p.facing.y, p.facing.x);
+    ctx.translate(x, y);
     ctx.rotate(angle);
     ctx.fillStyle = "#fef08a";
     ctx.beginPath();
-    ctx.moveTo(p.r - 1, 0);
+    ctx.moveTo(r - 1, 0);
     ctx.lineTo(3, -5);
     ctx.lineTo(3, 5);
     ctx.closePath();
@@ -646,8 +679,8 @@
       ctx.lineJoin = "round";
       ctx.beginPath();
       state.shelters.forEach((s, i) => {
-        if (i === 0) ctx.moveTo(s.x, s.y);
-        else ctx.lineTo(s.x, s.y);
+        if (i === 0) ctx.moveTo(s.position.x, s.position.y);
+        else ctx.lineTo(s.position.x, s.position.y);
       });
       ctx.stroke();
 
@@ -668,45 +701,69 @@
 
   function drawSafeZonesAndShelters() {
     for (const s of state.shelters) {
-      // Safe zone marker ring (emerald/teal for clear visual distinction)
+      if (!s.visibility.visible) continue;
+
+      const { x, y } = s.position;
+      const { w, h } = s.dimensions;
+      const { radius } = s.safeZone;
+      const e = s.entrance;
+      const isOccupied = s.state === "occupied";
+
       ctx.save();
-      const zoneGrad = ctx.createRadialGradient(s.x, s.y, s.w * 0.2, s.x, s.y, s.safeRadius);
-      zoneGrad.addColorStop(0, "rgba(16, 185, 129, 0.22)");
-      zoneGrad.addColorStop(1, "rgba(16, 185, 129, 0.04)");
+      ctx.globalAlpha = s.visibility.alpha;
+
+      // Safe zone marker ring (brighter emerald when occupied)
+      const zoneGrad = ctx.createRadialGradient(s.safeZone.x, s.safeZone.y, w * 0.2, s.safeZone.x, s.safeZone.y, radius);
+      zoneGrad.addColorStop(0, isOccupied ? "rgba(16, 185, 129, 0.34)" : "rgba(16, 185, 129, 0.2)");
+      zoneGrad.addColorStop(1, "rgba(16, 185, 129, 0.03)");
       ctx.fillStyle = zoneGrad;
       ctx.beginPath();
-      ctx.arc(s.x, s.y, s.safeRadius, 0, Math.PI * 2);
+      ctx.arc(s.safeZone.x, s.safeZone.y, radius, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.strokeStyle = "rgba(52, 211, 153, 0.75)";
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = isOccupied ? "rgba(110, 231, 183, 0.95)" : "rgba(52, 211, 153, 0.72)";
+      ctx.lineWidth = isOccupied ? 2.5 : 2;
       ctx.setLineDash([8, 6]);
       ctx.beginPath();
-      ctx.arc(s.x, s.y, s.safeRadius, 0, Math.PI * 2);
+      ctx.arc(s.safeZone.x, s.safeZone.y, radius, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.restore();
+      ctx.setLineDash([]);
 
       // Ground shadow
       ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
-      ctx.fillRect(s.x - s.w / 2 + 6, s.y - s.h / 2 + 8, s.w, s.h);
+      ctx.fillRect(s.collisionBounds.x + 6, s.collisionBounds.y + 8, w, h);
 
       // Shelter building walls & reinforced roof
       ctx.fillStyle = "#334155";
-      ctx.fillRect(s.x - s.w / 2, s.y - s.h / 2, s.w, s.h);
+      ctx.fillRect(s.collisionBounds.x, s.collisionBounds.y, w, h);
 
       ctx.fillStyle = "#475569";
-      ctx.fillRect(s.x - s.w / 2 + 4, s.y - s.h / 2 + 4, s.w - 8, s.h - 16);
+      ctx.fillRect(s.collisionBounds.x + 4, s.collisionBounds.y + 4, w - 8, h - 16);
 
-      // Warm amber doorway light
+      // Marked entrance doorway with warm beacon light
       ctx.fillStyle = "#fbbf24";
-      ctx.fillRect(s.x - 10, s.y + s.h / 2 - 12, 20, 12);
+      ctx.fillRect(e.x, e.y, e.w, e.h);
+      ctx.strokeStyle = "#fef3c7";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(e.x, e.y, e.w, e.h);
+
+      // Entrance doormat arrow marker pointing into shelter
+      ctx.fillStyle = "rgba(251, 191, 36, 0.75)";
+      ctx.beginPath();
+      ctx.moveTo(e.cx, e.cy + 2);
+      ctx.lineTo(e.cx - 6, e.cy + 10);
+      ctx.lineTo(e.cx + 6, e.cy + 10);
+      ctx.closePath();
+      ctx.fill();
 
       // Label
       ctx.fillStyle = "#ecfdf5";
       ctx.font = "700 11px system-ui, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "bottom";
-      ctx.fillText(s.label, s.x, s.y - s.h / 2 - 8);
+      ctx.fillText(s.label, x, s.collisionBounds.y - 8);
+
+      ctx.restore();
     }
   }
 
