@@ -28,6 +28,9 @@
   const hudLevel = document.getElementById("hudLevel");
   const hudStatus = document.getElementById("hudStatus");
   const hudTime = document.getElementById("hudTime");
+  const controlsHint = document.getElementById("controlsHint");
+  const touchControls = document.getElementById("touchControls");
+  const touchButtons = Array.from(document.querySelectorAll("[data-dir]"));
 
   const TOTAL_LEVELS = 3;
 
@@ -65,6 +68,18 @@
     nextLightningIn: 4,
     lightningBolt: null,
     keys: new Set(),
+    touchDirs: new Set(),
+    player: {
+      x: 0,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      r: 14,
+      speed: 240,
+      accel: 12,
+      facingX: 1,
+      facingY: 0,
+    },
     rain: [],
     clouds: [],
     shelters: [],
@@ -232,6 +247,8 @@
     // Default visibility reset
     showEl(overlay, m !== STATES.PLAYING);
     showEl(hud, m === STATES.PLAYING || m === STATES.PAUSED);
+    showEl(controlsHint, m === STATES.PLAYING);
+    showEl(touchControls, m === STATES.PLAYING);
     showEl(levelGrid, m === STATES.LEVEL_SELECT);
 
     showEl(startBtn, false);
@@ -310,7 +327,9 @@
     state.currentLevel = level;
     state.elapsed = 0;
     state.keys.clear();
+    state.touchDirs.clear();
     buildScene();
+    resetPlayer();
     transitionTo(STATES.PLAYING);
   }
 
@@ -323,7 +342,9 @@
   function restartLevel() {
     state.elapsed = 0;
     state.keys.clear();
+    state.touchDirs.clear();
     buildScene();
+    resetPlayer();
     if (state.mode === STATES.PLAYING) {
       renderUIForState();
       return;
@@ -346,6 +367,7 @@
 
   function goToMainMenu() {
     state.keys.clear();
+    state.touchDirs.clear();
     transitionTo(STATES.TITLE);
   }
 
@@ -355,6 +377,114 @@
     } else if (state.mode === STATES.PAUSED) {
       transitionTo(STATES.PLAYING);
     }
+  }
+
+  function resetPlayer() {
+    const p = state.player;
+    const startShelter = state.shelters[0];
+    if (startShelter) {
+      p.x = startShelter.x;
+      p.y = startShelter.y + startShelter.h * 0.5 + p.r + 10;
+    } else {
+      p.x = state.width * 0.2;
+      p.y = state.height * 0.6;
+    }
+    p.vx = 0;
+    p.vy = 0;
+    p.facingX = 1;
+    p.facingY = 0;
+    clampPlayer();
+  }
+
+  function clampPlayer() {
+    const p = state.player;
+    const horizonY = state.height * 0.28;
+    const minX = 10 + p.r;
+    const maxX = Math.max(minX, state.width - 10 - p.r);
+    const minY = horizonY + 8 + p.r;
+    const maxY = Math.max(minY, state.height - 10 - p.r);
+
+    p.x = Math.min(Math.max(p.x, minX), maxX);
+    p.y = Math.min(Math.max(p.y, minY), maxY);
+  }
+
+  function updatePlayer(dt) {
+    const p = state.player;
+    let ix = 0;
+    let iy = 0;
+
+    if (state.keys.has("ArrowLeft") || state.keys.has("KeyA") || state.touchDirs.has("left")) ix -= 1;
+    if (state.keys.has("ArrowRight") || state.keys.has("KeyD") || state.touchDirs.has("right")) ix += 1;
+    if (state.keys.has("ArrowUp") || state.keys.has("KeyW") || state.touchDirs.has("up")) iy -= 1;
+    if (state.keys.has("ArrowDown") || state.keys.has("KeyS") || state.touchDirs.has("down")) iy += 1;
+
+    // Normalize diagonal movement so speed stays consistent in every direction
+    const len = Math.hypot(ix, iy);
+    if (len > 0) {
+      ix /= len;
+      iy /= len;
+      p.facingX = ix;
+      p.facingY = iy;
+    }
+
+    const targetVx = ix * p.speed;
+    const targetVy = iy * p.speed;
+    const blend = Math.min(1, p.accel * dt);
+    p.vx += (targetVx - p.vx) * blend;
+    p.vy += (targetVy - p.vy) * blend;
+
+    // Snap tiny drift to zero
+    if (len === 0 && Math.hypot(p.vx, p.vy) < 1) {
+      p.vx = 0;
+      p.vy = 0;
+    }
+
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    clampPlayer();
+  }
+
+  function drawPlayer() {
+    const p = state.player;
+    ctx.save();
+
+    // Soft visibility halo
+    const halo = ctx.createRadialGradient(p.x, p.y, p.r * 0.4, p.x, p.y, p.r * 2.1);
+    halo.addColorStop(0, "rgba(56, 189, 248, 0.35)");
+    halo.addColorStop(1, "rgba(56, 189, 248, 0)");
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r * 2.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Ground shadow
+    ctx.fillStyle = "rgba(0, 0, 0, 0.4)";
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y + p.r * 0.72, p.r * 0.85, p.r * 0.42, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Player body (high-contrast storm jacket)
+    ctx.fillStyle = "#38bdf8";
+    ctx.strokeStyle = "#f0f9ff";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Facing visor / direction chevron
+    const angle = Math.atan2(p.facingY, p.facingX);
+    ctx.translate(p.x, p.y);
+    ctx.rotate(angle);
+    ctx.fillStyle = "#fef08a";
+    ctx.beginPath();
+    ctx.moveTo(p.r - 1, 0);
+    ctx.lineTo(3, -5);
+    ctx.lineTo(3, 5);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
   }
 
   function createLightningBolt() {
@@ -426,6 +556,7 @@
 
     if (state.mode === STATES.PLAYING) {
       state.elapsed += dt;
+      updatePlayer(dt);
       hudTime.textContent = formatTime(state.elapsed);
     }
   }
@@ -716,6 +847,7 @@
     drawSafeZonesAndShelters();
     drawObstacles();
     drawHazards();
+    drawPlayer();
     drawAtmosphere();
   }
 
@@ -761,6 +893,23 @@
       const level = Number(btn.getAttribute("data-level")) || 1;
       startLevel(level);
     });
+  }
+
+  for (const btn of touchButtons) {
+    const dir = btn.getAttribute("data-dir");
+    const press = (event) => {
+      event.preventDefault();
+      state.touchDirs.add(dir);
+      btn.classList.add("active");
+    };
+    const release = () => {
+      state.touchDirs.delete(dir);
+      btn.classList.remove("active");
+    };
+    btn.addEventListener("pointerdown", press);
+    btn.addEventListener("pointerup", release);
+    btn.addEventListener("pointercancel", release);
+    btn.addEventListener("pointerleave", release);
   }
 
   window.addEventListener("keydown", (event) => {
