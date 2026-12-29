@@ -496,6 +496,11 @@
   }
 
   function restartLevel() {
+    // Roll back any points earned during this attempt so restarting cannot farm score
+    const attemptPoints =
+      state.levelShelterScore + state.levelTimeBonus + state.levelCleanBonus;
+    state.score = Math.max(0, state.score - attemptPoints);
+
     state.routeStep = 0;
     state.levelShelterScore = 0;
     state.levelTimeBonus = 0;
@@ -507,15 +512,19 @@
     state.checkpointTimer = 0;
     showEl(checkpointBanner, false);
     state.elapsed = 0;
+    state.lightningAlpha = 0;
+    state.lightningBolt = null;
+    state.nextLightningIn = 4;
     state.keys.clear();
     state.touchDirs.clear();
     buildScene();
     resetPlayer();
     if (state.mode === STATES.PLAYING) {
       renderUIForState();
-      return;
+    } else {
+      transitionTo(STATES.PLAYING);
     }
-    transitionTo(STATES.PLAYING);
+    startLoop(); // Safe no-op if loop is already running
   }
 
   function nextLevel() {
