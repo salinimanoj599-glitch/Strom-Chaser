@@ -97,13 +97,16 @@
 
   /**
    * Check player collision bounds against all active storm cell hazards.
+   * Uses a fair inner core factor (0.92) so grazing outer fade wisps feels fair.
    * Returns array of colliding storm cell objects.
    */
-  function checkStormHazardCollisions(playerBounds, hazards) {
+  function checkStormHazardCollisions(playerBounds, hazards, coreScale = 0.92) {
     const hits = [];
     for (const h of hazards) {
       if (!h.active) continue;
-      if (circleVsCircle(playerBounds, h.collisionBounds)) {
+      const hb = h.collisionBounds;
+      const fairBounds = { x: hb.x, y: hb.y, r: hb.r * coreScale };
+      if (circleVsCircle(playerBounds, fairBounds)) {
         hits.push(h);
       }
     }
@@ -128,41 +131,47 @@
 
   /**
    * Resolve player overlaps against static rock (circle) and debris (rotated rect) obstacles.
-   * Mutates player.position and player.collisionBounds only via caller-provided sync fn.
+   * Runs 2 solver iterations so the player slides cleanly along edges without squeezing through.
    */
-  function resolveObstacleCollisions(player, obstacles, syncBoundsFn) {
+  function resolveObstacleCollisions(player, obstacles, syncBoundsFn, iterations = 2) {
     let anyHit = false;
-    for (const obs of obstacles) {
-      if (obs.type === "rock") {
-        const res = resolveCircleVsCircle(player.collisionBounds, obs);
-        if (res.hit) {
-          player.position.x += res.dx;
-          player.position.y += res.dy;
-          if (syncBoundsFn) syncBoundsFn(player);
-          anyHit = true;
-        }
-      } else {
-        // Rotate player center into debris local space, resolve as AABB, rotate back
-        const cos = Math.cos(-obs.angle);
-        const sin = Math.sin(-obs.angle);
-        const tx = player.position.x - obs.x;
-        const ty = player.position.y - obs.y;
-        const localCircle = {
-          x: tx * cos - ty * sin,
-          y: tx * sin + ty * cos,
-          r: player.dimensions.r,
-        };
-        const localRect = { x: -obs.w / 2, y: -obs.h / 2, w: obs.w, h: obs.h };
-        const res = resolveCircleVsRect(localCircle, localRect);
-        if (res.hit) {
-          const rCos = Math.cos(obs.angle);
-          const rSin = Math.sin(obs.angle);
-          player.position.x += res.dx * rCos - res.dy * rSin;
-          player.position.y += res.dx * rSin + res.dy * rCos;
-          if (syncBoundsFn) syncBoundsFn(player);
-          anyHit = true;
+    for (let iter = 0; iter < iterations; iter++) {
+      let passHit = false;
+      for (const obs of obstacles) {
+        if (obs.type === "rock") {
+          const res = resolveCircleVsCircle(player.collisionBounds, obs);
+          if (res.hit) {
+            player.position.x += res.dx;
+            player.position.y += res.dy;
+            if (syncBoundsFn) syncBoundsFn(player);
+            passHit = true;
+            anyHit = true;
+          }
+        } else {
+          // Rotate player center into debris local space, resolve as AABB, rotate back
+          const cos = Math.cos(-obs.angle);
+          const sin = Math.sin(-obs.angle);
+          const tx = player.position.x - obs.x;
+          const ty = player.position.y - obs.y;
+          const localCircle = {
+            x: tx * cos - ty * sin,
+            y: tx * sin + ty * cos,
+            r: player.dimensions.r,
+          };
+          const localRect = { x: -obs.w / 2, y: -obs.h / 2, w: obs.w, h: obs.h };
+          const res = resolveCircleVsRect(localCircle, localRect);
+          if (res.hit) {
+            const rCos = Math.cos(obs.angle);
+            const rSin = Math.sin(obs.angle);
+            player.position.x += res.dx * rCos - res.dy * rSin;
+            player.position.y += res.dx * rSin + res.dy * rCos;
+            if (syncBoundsFn) syncBoundsFn(player);
+            passHit = true;
+            anyHit = true;
+          }
         }
       }
+      if (!passHit) break;
     }
     return anyHit;
   }

@@ -78,6 +78,11 @@
     currentLevel: 1,
     routeStep: 0, // 0 = reach first shelter (SHELTER A), 1 = reach final shelter (SHELTER B)
     score: 0,
+    levelShelterScore: 0,
+    levelTimeBonus: 0,
+    levelCleanBonus: 0,
+    levelBonusAwarded: false,
+    obstacleBumps: 0,
     currentShelterName: "OUTSIDE",
     activatedShelters: new Set(),
     checkpointTimer: 0,
@@ -178,16 +183,27 @@
       ];
     }
 
-    // Guiding static obstacles that frame two clear lanes without blocking every route
-    state.obstacles = [
-      // Leg 1: Start -> SHELTER A (open upper & lower corridors)
-      { type: "rock", x: width * 0.24, y: playTop + playH * 0.30, r: 20 },
-      { type: "debris", x: width * 0.30, y: playTop + playH * 0.74, w: 62, h: 14, angle: 0.12 },
-      // Leg 2: SHELTER A -> SHELTER B (frames timing window around vertical drift)
-      { type: "debris", x: width * 0.61, y: playTop + playH * 0.24, w: 62, h: 14, angle: -0.14 },
-      { type: "rock", x: width * 0.64, y: playTop + playH * 0.76, r: 20 },
-      { type: "rock", x: width * 0.74, y: playTop + playH * 0.30, r: 16 },
-    ];
+    if (state.currentLevel === 2) {
+      // Level 2: Tighter, fair navigation framing North, Center, and South lanes
+      state.obstacles = [
+        { type: "rock", x: width * 0.24, y: playTop + playH * 0.34, r: 22 },
+        { type: "rock", x: width * 0.24, y: playTop + playH * 0.68, r: 22 },
+        { type: "debris", x: width * 0.44, y: playTop + playH * 0.32, w: 68, h: 14, angle: 0.08 },
+        { type: "debris", x: width * 0.44, y: playTop + playH * 0.68, w: 68, h: 14, angle: -0.08 },
+        { type: "rock", x: width * 0.60, y: playTop + playH * 0.50, r: 20 },
+      ];
+    } else {
+      // Guiding static obstacles that frame two clear lanes without blocking every route
+      state.obstacles = [
+        // Leg 1: Start -> SHELTER A (open upper & lower corridors)
+        { type: "rock", x: width * 0.24, y: playTop + playH * 0.30, r: 20 },
+        { type: "debris", x: width * 0.30, y: playTop + playH * 0.74, w: 62, h: 14, angle: 0.12 },
+        // Leg 2: SHELTER A -> SHELTER B (frames timing window around vertical drift)
+        { type: "debris", x: width * 0.61, y: playTop + playH * 0.24, w: 62, h: 14, angle: -0.14 },
+        { type: "rock", x: width * 0.64, y: playTop + playH * 0.76, r: 20 },
+        { type: "rock", x: width * 0.74, y: playTop + playH * 0.30, r: 16 },
+      ];
+    }
 
     // Reusable moving storm cell hazards (tuned for fair, learnable Level 1 patterns)
     const speedScale = 1 + (state.currentLevel - 1) * 0.25;
@@ -373,7 +389,7 @@
       showEl(mainMenuBtn, true);
     } else if (m === STATES.LEVEL_COMPLETE) {
       overlayTitle.textContent = `LEVEL ${state.currentLevel} COMPLETE`;
-      overlaySubtitle.textContent = `Cleared in ${formatTime(state.elapsed)} • Total Score: ${state.score}`;
+      overlaySubtitle.textContent = buildResultsSummary();
       overlayHint.textContent = "Press Enter to continue to the next level";
       if (state.currentLevel < TOTAL_LEVELS) {
         nextLevelBtn.textContent = `CONTINUE TO LEVEL ${state.currentLevel + 1}`;
@@ -384,14 +400,14 @@
       showEl(mainMenuBtn, true);
     } else if (m === STATES.GAME_OVER) {
       overlayTitle.textContent = "GAME OVER";
-      overlaySubtitle.textContent = `Caught in the storm on Level ${state.currentLevel}`;
+      overlaySubtitle.textContent = `Caught in the storm on Level ${state.currentLevel} • Score: ${state.score}`;
       overlayHint.textContent = "Press Enter or Space to restart";
       showEl(restartBtn, true);
       showEl(levelSelectBtn, true);
       showEl(mainMenuBtn, true);
     } else if (m === STATES.VICTORY) {
       overlayTitle.textContent = "VICTORY";
-      overlaySubtitle.textContent = "All storm zones survived!";
+      overlaySubtitle.textContent = `All storm zones survived! ${buildResultsSummary()}`;
       overlayHint.textContent = "Press Enter to play again";
       showEl(restartBtn, true);
       showEl(levelSelectBtn, true);
@@ -417,6 +433,31 @@
     return true;
   }
 
+  function addScore(points) {
+    const safePoints = Math.max(0, Math.floor(points));
+    state.score = Math.max(0, state.score + safePoints);
+    if (hudScore) hudScore.textContent = String(state.score);
+    return safePoints;
+  }
+
+  function awardLevelCompletionBonus() {
+    if (state.levelBonusAwarded) return; // Prevent duplicate level bonuses
+    state.levelBonusAwarded = true;
+
+    const parTime = state.currentLevel === 1 ? 60 : state.currentLevel === 2 ? 75 : 90;
+    const remainingTime = Math.max(0, parTime - state.elapsed);
+    state.levelTimeBonus = addScore(remainingTime * 5);
+    state.levelCleanBonus = state.obstacleBumps === 0 ? addScore(100) : 0;
+  }
+
+  function buildResultsSummary() {
+    return (
+      `Time ${formatTime(state.elapsed)} • Shelters +${state.levelShelterScore} ` +
+      `• Time Bonus +${state.levelTimeBonus} • Clean Run +${state.levelCleanBonus} ` +
+      `• Total Score: ${state.score}`
+    );
+  }
+
   function showCheckpointBanner(message, duration = 2.6) {
     if (!checkpointBanner) return;
     checkpointBanner.textContent = message;
@@ -431,6 +472,11 @@
     if (level === 1 && state.mode === STATES.TITLE) {
       state.score = 0;
     }
+    state.levelShelterScore = 0;
+    state.levelTimeBonus = 0;
+    state.levelCleanBonus = 0;
+    state.levelBonusAwarded = false;
+    state.obstacleBumps = 0;
     state.currentShelterName = "OUTSIDE";
     state.activatedShelters.clear();
     state.checkpointTimer = 0;
@@ -451,6 +497,11 @@
 
   function restartLevel() {
     state.routeStep = 0;
+    state.levelShelterScore = 0;
+    state.levelTimeBonus = 0;
+    state.levelCleanBonus = 0;
+    state.levelBonusAwarded = false;
+    state.obstacleBumps = 0;
     state.currentShelterName = "OUTSIDE";
     state.activatedShelters.clear();
     state.checkpointTimer = 0;
@@ -563,7 +614,9 @@
     clampPlayer();
 
     // Centralized obstacle collision resolution (boulders & debris)
-    resolveObstacleCollisions(p, state.obstacles, syncPlayerBounds);
+    if (resolveObstacleCollisions(p, state.obstacles, syncPlayerBounds)) {
+      state.obstacleBumps += 1;
+    }
     clampPlayer();
 
     // Shelter occupancy requires player to actually enter the safe zone area
@@ -588,8 +641,7 @@
           state.activatedShelters.add(s.id);
           const count = state.activatedShelters.size;
           if (count < 2) {
-            state.score += 150;
-            if (hudScore) hudScore.textContent = String(state.score);
+            state.levelShelterScore += addScore(150);
             if (hudObjective) {
               const northDone = state.activatedShelters.has("shelter-north") ? "✓" : "○";
               const southDone = state.activatedShelters.has("shelter-south") ? "✓" : "○";
@@ -597,8 +649,8 @@
             }
             showCheckpointBanner("1/2 REACHED (+150) — VISIT THE OTHER SHELTER");
           } else {
-            state.score += 250;
-            if (hudScore) hudScore.textContent = String(state.score);
+            state.levelShelterScore += addScore(250);
+            awardLevelCompletionBonus();
             if (hudObjective) hudObjective.textContent = "N:✓  S:✓";
             transitionTo(STATES.LEVEL_COMPLETE);
             return;
@@ -616,8 +668,7 @@
         !state.activatedShelters.has(firstShelter.id)
       ) {
         state.activatedShelters.add(firstShelter.id);
-        state.score += 100;
-        if (hudScore) hudScore.textContent = String(state.score);
+        state.levelShelterScore += addScore(100);
         state.routeStep = 1;
         if (finalShelter) {
           finalShelter.state = "open";
@@ -633,8 +684,8 @@
         !state.activatedShelters.has(finalShelter.id)
       ) {
         state.activatedShelters.add(finalShelter.id);
-        state.score += 250;
-        if (hudScore) hudScore.textContent = String(state.score);
+        state.levelShelterScore += addScore(250);
+        awardLevelCompletionBonus();
         if (state.currentLevel >= TOTAL_LEVELS) {
           transitionTo(STATES.VICTORY);
         } else {
