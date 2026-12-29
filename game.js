@@ -83,6 +83,7 @@
     levelCleanBonus: 0,
     levelBonusAwarded: false,
     obstacleBumps: 0,
+    failReason: "",
     currentShelterName: "OUTSIDE",
     activatedShelters: new Set(),
     checkpointTimer: 0,
@@ -400,8 +401,10 @@
       showEl(mainMenuBtn, true);
     } else if (m === STATES.GAME_OVER) {
       overlayTitle.textContent = "GAME OVER";
-      overlaySubtitle.textContent = `Caught in the storm on Level ${state.currentLevel} • Score: ${state.score}`;
-      overlayHint.textContent = "Press Enter or Space to restart";
+      const reason = state.failReason || "Caught in a storm cell";
+      overlaySubtitle.textContent = `${reason} on Level ${state.currentLevel} • Score: ${state.score}`;
+      overlayHint.textContent = "Press Enter or Space to retry";
+      restartBtn.textContent = "RETRY";
       showEl(restartBtn, true);
       showEl(levelSelectBtn, true);
       showEl(mainMenuBtn, true);
@@ -711,6 +714,15 @@
 
     if (hazardHits.length > 0) {
       p.state = "hit";
+      state.failReason = "Caught in a storm cell";
+      transitionTo(STATES.GAME_OVER);
+      return;
+    }
+
+    const timeLimit = state.currentLevel === 1 ? 60 : state.currentLevel === 2 ? 75 : 90;
+    if (state.elapsed >= timeLimit) {
+      p.state = "hit";
+      state.failReason = "Time expired before reaching shelter";
       transitionTo(STATES.GAME_OVER);
       return;
     }
