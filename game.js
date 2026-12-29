@@ -21,6 +21,7 @@
   const restartBtn = document.getElementById("restartBtn");
   const levelSelectBtn = document.getElementById("levelSelectBtn");
   const mainMenuBtn = document.getElementById("mainMenuBtn");
+  const hudSoundBtn = document.getElementById("hudSoundBtn");
   const hudPauseBtn = document.getElementById("hudPauseBtn");
   const levelButtons = Array.from(document.querySelectorAll("[data-level]"));
 
@@ -660,10 +661,12 @@
               hudObjective.textContent = `N:${northDone}  S:${southDone}`;
             }
             showCheckpointBanner("1/2 REACHED (+150) — VISIT THE OTHER SHELTER");
+            if (window.StormAudio) window.StormAudio.playCheckpoint();
           } else {
             state.levelShelterScore += addScore(250);
             awardLevelCompletionBonus();
             if (hudObjective) hudObjective.textContent = "N:✓  S:✓";
+            if (window.StormAudio) window.StormAudio.playLevelComplete();
             transitionTo(STATES.LEVEL_COMPLETE);
             return;
           }
@@ -689,6 +692,7 @@
           hudObjective.textContent = "2/2 FINAL SHELTER";
         }
         showCheckpointBanner("CHECKPOINT 1/2 REACHED (+100) — HEAD TO SHELTER B");
+        if (window.StormAudio) window.StormAudio.playCheckpoint();
       } else if (
         state.routeStep === 1 &&
         finalShelter &&
@@ -698,6 +702,7 @@
         state.activatedShelters.add(finalShelter.id);
         state.levelShelterScore += addScore(250);
         awardLevelCompletionBonus();
+        if (window.StormAudio) window.StormAudio.playLevelComplete();
         if (state.currentLevel >= TOTAL_LEVELS) {
           transitionTo(STATES.VICTORY);
         } else {
@@ -715,6 +720,7 @@
     if (hazardHits.length > 0) {
       p.state = "hit";
       state.failReason = "Caught in a storm cell";
+      if (window.StormAudio) window.StormAudio.playGameOver();
       transitionTo(STATES.GAME_OVER);
       return;
     }
@@ -723,6 +729,7 @@
     if (state.elapsed >= timeLimit) {
       p.state = "hit";
       state.failReason = "Time expired before reaching shelter";
+      if (window.StormAudio) window.StormAudio.playGameOver();
       transitionTo(STATES.GAME_OVER);
       return;
     }
@@ -1269,6 +1276,12 @@
   restartBtn.addEventListener("click", restartLevel);
   levelSelectBtn.addEventListener("click", openLevelSelect);
   mainMenuBtn.addEventListener("click", goToMainMenu);
+  if (hudSoundBtn && window.StormAudio) {
+    hudSoundBtn.addEventListener("click", () => {
+      const next = window.StormAudio.setEnabled(!window.StormAudio.isEnabled());
+      hudSoundBtn.textContent = next ? "SFX: ON" : "SFX: OFF";
+    });
+  }
   hudPauseBtn.addEventListener("click", togglePause);
 
   for (const btn of levelButtons) {
