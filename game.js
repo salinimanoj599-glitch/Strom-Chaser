@@ -26,7 +26,8 @@
 
   const hud = document.getElementById("hud");
   const hudLevel = document.getElementById("hudLevel");
-  const hudStatus = document.getElementById("hudStatus");
+  const hudScore = document.getElementById("hudScore");
+  const hudShelter = document.getElementById("hudShelter");
   const hudObjective = document.getElementById("hudObjective");
   const hudTime = document.getElementById("hudTime");
   const controlsHint = document.getElementById("controlsHint");
@@ -76,6 +77,8 @@
     mode: STATES.TITLE,
     currentLevel: 1,
     routeStep: 0, // 0 = reach first shelter (SHELTER A), 1 = reach final shelter (SHELTER B)
+    score: 0,
+    currentShelterName: "OUTSIDE",
     activatedShelters: new Set(),
     checkpointTimer: 0,
     elapsed: 0,
@@ -282,7 +285,8 @@
   function renderUIForState() {
     const m = state.mode;
     hudLevel.textContent = `${state.currentLevel} / ${TOTAL_LEVELS}`;
-    hudStatus.textContent = m.replace("_", " ");
+    if (hudScore) hudScore.textContent = String(state.score);
+    if (hudShelter) hudShelter.textContent = state.currentShelterName;
     hudTime.textContent = formatTime(state.elapsed);
     if (hudObjective) {
       hudObjective.textContent =
@@ -323,10 +327,11 @@
       showEl(levelSelectBtn, true);
       showEl(mainMenuBtn, true);
     } else if (m === STATES.LEVEL_COMPLETE) {
-      overlayTitle.textContent = "LEVEL COMPLETE";
-      overlaySubtitle.textContent = `Level ${state.currentLevel} cleared in ${formatTime(state.elapsed)}`;
-      overlayHint.textContent = "Press Enter for next level";
+      overlayTitle.textContent = `LEVEL ${state.currentLevel} COMPLETE`;
+      overlaySubtitle.textContent = `Cleared in ${formatTime(state.elapsed)} • Total Score: ${state.score}`;
+      overlayHint.textContent = "Press Enter to continue to the next level";
       if (state.currentLevel < TOTAL_LEVELS) {
+        nextLevelBtn.textContent = `CONTINUE TO LEVEL ${state.currentLevel + 1}`;
         showEl(nextLevelBtn, true);
       }
       showEl(restartBtn, true);
@@ -378,6 +383,10 @@
     const level = Math.min(Math.max(1, levelNumber), TOTAL_LEVELS);
     state.currentLevel = level;
     state.routeStep = 0;
+    if (level === 1 && state.mode === STATES.TITLE) {
+      state.score = 0;
+    }
+    state.currentShelterName = "OUTSIDE";
     state.activatedShelters.clear();
     state.checkpointTimer = 0;
     showEl(checkpointBanner, false);
@@ -397,6 +406,7 @@
 
   function restartLevel() {
     state.routeStep = 0;
+    state.currentShelterName = "OUTSIDE";
     state.activatedShelters.clear();
     state.checkpointTimer = 0;
     showEl(checkpointBanner, false);
@@ -514,6 +524,12 @@
     // Shelter occupancy requires player to actually enter the safe zone area
     const activeSafeZones = checkSafeZoneMembership(p.position, state.shelters);
     const inShelterZone = activeSafeZones.length > 0;
+    state.currentShelterName = inShelterZone
+      ? activeSafeZones[0].label.replace(/\s*\(.*\)/, "")
+      : "OUTSIDE";
+    if (hudShelter) {
+      hudShelter.textContent = state.currentShelterName;
+    }
     for (const s of state.shelters) {
       if (s.state === "locked") continue;
       const inside = activeSafeZones.includes(s);
@@ -530,6 +546,8 @@
       !state.activatedShelters.has(firstShelter.id)
     ) {
       state.activatedShelters.add(firstShelter.id);
+      state.score += 100;
+      if (hudScore) hudScore.textContent = String(state.score);
       state.routeStep = 1;
       if (finalShelter) {
         finalShelter.state = "open";
@@ -537,7 +555,7 @@
       if (hudObjective) {
         hudObjective.textContent = "2/2 FINAL SHELTER";
       }
-      showCheckpointBanner("CHECKPOINT 1/2 REACHED — HEAD TO SHELTER B");
+      showCheckpointBanner("CHECKPOINT 1/2 REACHED (+100) — HEAD TO SHELTER B");
     } else if (
       state.routeStep === 1 &&
       finalShelter &&
@@ -545,6 +563,8 @@
       !state.activatedShelters.has(finalShelter.id)
     ) {
       state.activatedShelters.add(finalShelter.id);
+      state.score += 250;
+      if (hudScore) hudScore.textContent = String(state.score);
       if (state.currentLevel >= TOTAL_LEVELS) {
         transitionTo(STATES.VICTORY);
       } else {
