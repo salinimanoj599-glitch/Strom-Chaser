@@ -27,6 +27,7 @@
   const hud = document.getElementById("hud");
   const hudLevel = document.getElementById("hudLevel");
   const hudStatus = document.getElementById("hudStatus");
+  const hudObjective = document.getElementById("hudObjective");
   const hudTime = document.getElementById("hudTime");
   const controlsHint = document.getElementById("controlsHint");
   const touchControls = document.getElementById("touchControls");
@@ -73,6 +74,7 @@
   const state = {
     mode: STATES.TITLE,
     currentLevel: 1,
+    routeStep: 0, // 0 = reach first shelter (SHELTER A), 1 = reach final shelter (SHELTER B)
     elapsed: 0,
     lastFrame: 0,
     rafId: null,
@@ -120,46 +122,40 @@
       alpha: 0.06 + Math.random() * 0.07,
     }));
 
-    // Shelter buildings using reusable data models
+    // Two-step shelter route: Step 1 = SHELTER A (midpoint), Step 2 = SHELTER B (final)
     state.shelters = [
       createShelterModel({
         id: "shelter-a",
-        label: "SHELTER A",
-        x: width * 0.18,
-        y: playTop + playH * 0.38,
-        w: 84,
+        label: "SHELTER A (1/2)",
+        x: width * 0.48,
+        y: playTop + playH * 0.52,
+        w: 88,
         h: 54,
-        safeRadius: 72,
+        safeRadius: 68,
+        state: "open",
       }),
       createShelterModel({
         id: "shelter-b",
-        label: "SHELTER B",
-        x: width * 0.52,
-        y: playTop + playH * 0.68,
-        w: 96,
+        label: "SHELTER B (FINAL)",
+        x: width * 0.84,
+        y: playTop + playH * 0.48,
+        w: 94,
         h: 58,
-        safeRadius: 78,
-      }),
-      createShelterModel({
-        id: "shelter-c",
-        label: "SHELTER C",
-        x: width * 0.82,
-        y: playTop + playH * 0.34,
-        w: 84,
-        h: 54,
         safeRadius: 72,
+        state: state.routeStep >= 1 ? "open" : "locked",
       }),
     ];
 
-    // Readable terrain obstacles (boulders & downed debris)
+    // Guiding static obstacles that frame two clear lanes without blocking every route
     state.obstacles = [
-      { type: "rock", x: width * 0.33, y: playTop + playH * 0.22, r: 22 },
-      { type: "rock", x: width * 0.37, y: playTop + playH * 0.72, r: 26 },
-      { type: "debris", x: width * 0.64, y: playTop + playH * 0.26, w: 64, h: 16, angle: -0.25 },
-      { type: "rock", x: width * 0.69, y: playTop + playH * 0.62, r: 20 },
-      { type: "debris", x: width * 0.24, y: playTop + playH * 0.80, w: 58, h: 14, angle: 0.2 },
-      { type: "rock", x: width * 0.88, y: playTop + playH * 0.74, r: 24 },
-      { type: "debris", x: width * 0.48, y: playTop + playH * 0.20, w: 52, h: 14, angle: 0.12 },
+      // Leg 1: Start -> SHELTER A (leaves upper and lower lanes open)
+      { type: "rock", x: width * 0.25, y: playTop + playH * 0.36, r: 22 },
+      { type: "debris", x: width * 0.31, y: playTop + playH * 0.72, w: 66, h: 14, angle: 0.14 },
+      { type: "rock", x: width * 0.37, y: playTop + playH * 0.24, r: 18 },
+      // Leg 2: SHELTER A -> SHELTER B (guides player around the central wind lane)
+      { type: "debris", x: width * 0.65, y: playTop + playH * 0.28, w: 68, h: 14, angle: -0.18 },
+      { type: "rock", x: width * 0.67, y: playTop + playH * 0.74, r: 24 },
+      { type: "rock", x: width * 0.74, y: playTop + playH * 0.36, r: 16 },
     ];
 
     // Reusable moving storm cell hazards (predictable, bounded patterns)
@@ -286,6 +282,10 @@
     hudLevel.textContent = `${state.currentLevel} / ${TOTAL_LEVELS}`;
     hudStatus.textContent = m.replace("_", " ");
     hudTime.textContent = formatTime(state.elapsed);
+    if (hudObjective) {
+      hudObjective.textContent =
+        state.routeStep === 0 ? "1/2 SHELTER A" : "2/2 FINAL SHELTER";
+    }
 
     // Default visibility reset
     showEl(overlay, m !== STATES.PLAYING);
@@ -368,6 +368,7 @@
   function startLevel(levelNumber) {
     const level = Math.min(Math.max(1, levelNumber), TOTAL_LEVELS);
     state.currentLevel = level;
+    state.routeStep = 0;
     state.elapsed = 0;
     state.keys.clear();
     state.touchDirs.clear();
@@ -383,6 +384,7 @@
   }
 
   function restartLevel() {
+    state.routeStep = 0;
     state.elapsed = 0;
     state.keys.clear();
     state.touchDirs.clear();
@@ -424,14 +426,11 @@
 
   function resetPlayer() {
     const p = state.player;
-    const startShelter = state.shelters[0];
-    if (startShelter) {
-      p.position.x = startShelter.entrance.cx;
-      p.position.y = startShelter.entrance.cy + p.dimensions.r + 12;
-    } else {
-      p.position.x = state.width * 0.2;
-      p.position.y = state.height * 0.6;
-    }
+    const horizonY = state.height * 0.28;
+    const playTop = horizonY + 18;
+    const playH = Math.max(120, state.height - 24 - playTop);
+    p.position.x = Math.max(46, state.width * 0.11);
+    p.position.y = playTop + playH * 0.52;
     p.velocity.vx = 0;
     p.velocity.vy = 0;
     p.facing.x = 1;
@@ -501,9 +500,34 @@
     const activeSafeZones = checkSafeZoneMembership(p.position, state.shelters);
     const inShelterZone = activeSafeZones.length > 0;
     for (const s of state.shelters) {
+      if (s.state === "locked") continue;
       const inside = activeSafeZones.includes(s);
       const nearDoor = isPointNearEntrance(s, p.position.x, p.position.y, 16);
       s.state = inside || nearDoor ? "occupied" : "open";
+    }
+
+    // Two-step route progression: Shelter A -> Shelter B (Final)
+    const firstShelter = state.shelters[0];
+    const finalShelter = state.shelters[1];
+    if (state.routeStep === 0 && firstShelter && activeSafeZones.includes(firstShelter)) {
+      state.routeStep = 1;
+      if (finalShelter) {
+        finalShelter.state = "open";
+      }
+      if (hudObjective) {
+        hudObjective.textContent = "2/2 FINAL SHELTER";
+      }
+    } else if (
+      state.routeStep === 1 &&
+      finalShelter &&
+      activeSafeZones.includes(finalShelter)
+    ) {
+      if (state.currentLevel >= TOTAL_LEVELS) {
+        transitionTo(STATES.VICTORY);
+      } else {
+        transitionTo(STATES.LEVEL_COMPLETE);
+      }
+      return;
     }
 
     // Centralized storm cell hazard collision check (shelters protect the player)
@@ -759,6 +783,21 @@
   }
 
   function drawSafeZonesAndShelters() {
+    const activeTarget = state.shelters[state.routeStep] || null;
+
+    // Subtle guiding route line from player to current objective shelter
+    if (state.mode === STATES.PLAYING && activeTarget) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(251, 191, 36, 0.35)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([8, 10]);
+      ctx.beginPath();
+      ctx.moveTo(state.player.position.x, state.player.position.y);
+      ctx.lineTo(activeTarget.entrance.cx, activeTarget.entrance.cy);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     for (const s of state.shelters) {
       if (!s.visibility.visible) continue;
 
@@ -767,21 +806,34 @@
       const { radius } = s.safeZone;
       const e = s.entrance;
       const isOccupied = s.state === "occupied";
+      const isLocked = s.state === "locked";
+      const isTarget = activeTarget && activeTarget.id === s.id;
 
       ctx.save();
-      ctx.globalAlpha = s.visibility.alpha;
+      ctx.globalAlpha = isLocked ? 0.55 : s.visibility.alpha;
 
-      // Safe zone marker ring (brighter emerald when occupied)
+      // Safe zone marker ring (amber pulse for active objective, emerald when open/occupied, muted when locked)
       const zoneGrad = ctx.createRadialGradient(s.safeZone.x, s.safeZone.y, w * 0.2, s.safeZone.x, s.safeZone.y, radius);
-      zoneGrad.addColorStop(0, isOccupied ? "rgba(16, 185, 129, 0.34)" : "rgba(16, 185, 129, 0.2)");
-      zoneGrad.addColorStop(1, "rgba(16, 185, 129, 0.03)");
+      if (isLocked) {
+        zoneGrad.addColorStop(0, "rgba(100, 116, 139, 0.16)");
+        zoneGrad.addColorStop(1, "rgba(100, 116, 139, 0.02)");
+      } else {
+        zoneGrad.addColorStop(0, isOccupied ? "rgba(16, 185, 129, 0.34)" : "rgba(16, 185, 129, 0.2)");
+        zoneGrad.addColorStop(1, "rgba(16, 185, 129, 0.03)");
+      }
       ctx.fillStyle = zoneGrad;
       ctx.beginPath();
       ctx.arc(s.safeZone.x, s.safeZone.y, radius, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.strokeStyle = isOccupied ? "rgba(110, 231, 183, 0.95)" : "rgba(52, 211, 153, 0.72)";
-      ctx.lineWidth = isOccupied ? 2.5 : 2;
+      ctx.strokeStyle = isLocked
+        ? "rgba(148, 163, 184, 0.5)"
+        : isTarget
+        ? "rgba(251, 191, 36, 0.9)"
+        : isOccupied
+        ? "rgba(110, 231, 183, 0.95)"
+        : "rgba(52, 211, 153, 0.72)";
+      ctx.lineWidth = isTarget || isOccupied ? 2.5 : 2;
       ctx.setLineDash([8, 6]);
       ctx.beginPath();
       ctx.arc(s.safeZone.x, s.safeZone.y, radius, 0, Math.PI * 2);
@@ -800,14 +852,14 @@
       ctx.fillRect(s.collisionBounds.x + 4, s.collisionBounds.y + 4, w - 8, h - 16);
 
       // Marked entrance doorway with warm beacon light
-      ctx.fillStyle = "#fbbf24";
+      ctx.fillStyle = isLocked ? "#64748b" : "#fbbf24";
       ctx.fillRect(e.x, e.y, e.w, e.h);
-      ctx.strokeStyle = "#fef3c7";
+      ctx.strokeStyle = isLocked ? "#cbd5e1" : "#fef3c7";
       ctx.lineWidth = 1.5;
       ctx.strokeRect(e.x, e.y, e.w, e.h);
 
       // Entrance doormat arrow marker pointing into shelter
-      ctx.fillStyle = "rgba(251, 191, 36, 0.75)";
+      ctx.fillStyle = isLocked ? "rgba(148, 163, 184, 0.6)" : "rgba(251, 191, 36, 0.85)";
       ctx.beginPath();
       ctx.moveTo(e.cx, e.cy + 2);
       ctx.lineTo(e.cx - 6, e.cy + 10);
@@ -816,11 +868,11 @@
       ctx.fill();
 
       // Label
-      ctx.fillStyle = "#ecfdf5";
+      ctx.fillStyle = isTarget ? "#fde68a" : isLocked ? "#cbd5e1" : "#ecfdf5";
       ctx.font = "700 11px system-ui, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "bottom";
-      ctx.fillText(s.label, x, s.collisionBounds.y - 8);
+      ctx.fillText(isTarget ? `▶ ${s.label}` : s.label, x, s.collisionBounds.y - 8);
 
       ctx.restore();
     }
