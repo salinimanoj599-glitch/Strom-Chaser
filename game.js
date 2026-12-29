@@ -30,6 +30,7 @@
   const hudObjective = document.getElementById("hudObjective");
   const hudTime = document.getElementById("hudTime");
   const controlsHint = document.getElementById("controlsHint");
+  const checkpointBanner = document.getElementById("checkpointBanner");
   const touchControls = document.getElementById("touchControls");
   const touchButtons = Array.from(document.querySelectorAll("[data-dir]"));
 
@@ -75,6 +76,8 @@
     mode: STATES.TITLE,
     currentLevel: 1,
     routeStep: 0, // 0 = reach first shelter (SHELTER A), 1 = reach final shelter (SHELTER B)
+    activatedShelters: new Set(),
+    checkpointTimer: 0,
     elapsed: 0,
     lastFrame: 0,
     rafId: null,
@@ -365,10 +368,20 @@
     return true;
   }
 
+  function showCheckpointBanner(message, duration = 2.6) {
+    if (!checkpointBanner) return;
+    checkpointBanner.textContent = message;
+    showEl(checkpointBanner, true);
+    state.checkpointTimer = duration;
+  }
+
   function startLevel(levelNumber) {
     const level = Math.min(Math.max(1, levelNumber), TOTAL_LEVELS);
     state.currentLevel = level;
     state.routeStep = 0;
+    state.activatedShelters.clear();
+    state.checkpointTimer = 0;
+    showEl(checkpointBanner, false);
     state.elapsed = 0;
     state.keys.clear();
     state.touchDirs.clear();
@@ -385,6 +398,9 @@
 
   function restartLevel() {
     state.routeStep = 0;
+    state.activatedShelters.clear();
+    state.checkpointTimer = 0;
+    showEl(checkpointBanner, false);
     state.elapsed = 0;
     state.keys.clear();
     state.touchDirs.clear();
@@ -496,20 +512,25 @@
     resolveObstacleCollisions(p, state.obstacles, syncPlayerBounds);
     clampPlayer();
 
-    // Centralized safe-zone membership check
+    // Shelter occupancy requires player to actually enter the safe zone area
     const activeSafeZones = checkSafeZoneMembership(p.position, state.shelters);
     const inShelterZone = activeSafeZones.length > 0;
     for (const s of state.shelters) {
       if (s.state === "locked") continue;
       const inside = activeSafeZones.includes(s);
-      const nearDoor = isPointNearEntrance(s, p.position.x, p.position.y, 16);
-      s.state = inside || nearDoor ? "occupied" : "open";
+      s.state = inside ? "occupied" : "open";
     }
 
-    // Two-step route progression: Shelter A -> Shelter B (Final)
+    // Two-step route progression with double-activation guard
     const firstShelter = state.shelters[0];
     const finalShelter = state.shelters[1];
-    if (state.routeStep === 0 && firstShelter && activeSafeZones.includes(firstShelter)) {
+    if (
+      state.routeStep === 0 &&
+      firstShelter &&
+      activeSafeZones.includes(firstShelter) &&
+      !state.activatedShelters.has(firstShelter.id)
+    ) {
+      state.activatedShelters.add(firstShelter.id);
       state.routeStep = 1;
       if (finalShelter) {
         finalShelter.state = "open";
@@ -517,11 +538,14 @@
       if (hudObjective) {
         hudObjective.textContent = "2/2 FINAL SHELTER";
       }
+      showCheckpointBanner("CHECKPOINT 1/2 REACHED — HEAD TO SHELTER B");
     } else if (
       state.routeStep === 1 &&
       finalShelter &&
-      activeSafeZones.includes(finalShelter)
+      activeSafeZones.includes(finalShelter) &&
+      !state.activatedShelters.has(finalShelter.id)
     ) {
+      state.activatedShelters.add(finalShelter.id);
       if (state.currentLevel >= TOTAL_LEVELS) {
         transitionTo(STATES.VICTORY);
       } else {
@@ -672,6 +696,12 @@
 
     if (state.mode === STATES.PLAYING) {
       state.elapsed += dt;
+      if (state.checkpointTimer > 0) {
+        state.checkpointTimer = Math.max(0, state.checkpointTimer - dt);
+        if (state.checkpointTimer === 0) {
+          showEl(checkpointBanner, false);
+        }
+      }
       updatePlayer(dt);
       hudTime.textContent = formatTime(state.elapsed);
     }
