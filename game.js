@@ -61,6 +61,8 @@
     createShelterModel,
     isPointInSafeZone,
     isPointNearEntrance,
+    createStormCellModel,
+    updateStormCell,
   } = window.StormModels;
 
   const state = {
@@ -155,37 +157,55 @@
       { type: "debris", x: width * 0.48, y: playTop + playH * 0.20, w: 52, h: 14, angle: 0.12 },
     ];
 
-    // Distinct storm hazards (swirling vortex cells & lightning strike zone)
+    // Reusable moving storm cell hazards (distinct movement patterns)
+    const speedScale = 1 + (state.currentLevel - 1) * 0.2;
     state.hazards = [
-      {
+      createStormCellModel({
+        id: "cell-orbit-1",
         type: "vortex",
-        x: width * 0.42,
+        x: width * 0.40,
         y: playTop + playH * 0.46,
-        r: 48,
-        baseX: width * 0.42,
-        baseY: playTop + playH * 0.46,
-        driftX: 38,
-        driftY: 16,
+        radius: 46,
+        patternKind: "orbit",
+        amplitudeX: 44,
+        amplitudeY: 22,
+        speed: 0.75 * speedScale,
         phase: 0,
-      },
-      {
+      }),
+      createStormCellModel({
+        id: "cell-patrol-1",
         type: "vortex",
         x: width * 0.68,
-        y: playTop + playH * 0.44,
-        r: 42,
-        baseX: width * 0.68,
-        baseY: playTop + playH * 0.44,
-        driftX: 28,
-        driftY: 24,
-        phase: 2.1,
-      },
-      {
+        y: playTop + playH * 0.42,
+        radius: 40,
+        vx: 78 * speedScale,
+        vy: 52 * speedScale,
+        patternKind: "patrol",
+        speed: 1.4 * speedScale,
+        phase: 1.2,
+      }),
+      createStormCellModel({
+        id: "cell-sine-1",
+        type: "vortex",
+        x: width * 0.56,
+        y: playTop + playH * 0.24,
+        radius: 34,
+        patternKind: "sine",
+        amplitudeX: 90,
+        amplitudeY: 20,
+        speed: 0.9 * speedScale,
+        phase: 2.4,
+      }),
+      createStormCellModel({
+        id: "cell-strike-1",
         type: "strike",
-        x: width * 0.28,
+        x: width * 0.29,
         y: playTop + playH * 0.56,
-        r: 36,
+        radius: 36,
+        patternKind: "pulse",
+        speed: 2.6 * speedScale,
         phase: 0.8,
-      },
+      }),
     ];
   }
 
@@ -564,12 +584,14 @@
         }
       }
 
+      const playBounds = {
+        minX: 10,
+        maxX: state.width - 10,
+        minY: state.height * 0.28 + 8,
+        maxY: state.height - 10,
+      };
       for (const hazard of state.hazards) {
-        hazard.phase += dt;
-        if (hazard.type === "vortex") {
-          hazard.x = hazard.baseX + Math.sin(hazard.phase * 0.7) * hazard.driftX;
-          hazard.y = hazard.baseY + Math.cos(hazard.phase * 0.55) * hazard.driftY;
-        }
+        updateStormCell(hazard, dt, playBounds);
       }
 
       state.nextLightningIn -= dt;
@@ -810,27 +832,32 @@
 
   function drawHazards() {
     for (const h of state.hazards) {
+      if (!h.active) continue;
+      const { x, y } = h.position;
+      const r = h.radius;
+      const phase = h.pattern.phase;
+
       ctx.save();
       if (h.type === "vortex") {
         // High-contrast crimson/amber hazard zone
-        const grad = ctx.createRadialGradient(h.x, h.y, 4, h.x, h.y, h.r);
+        const grad = ctx.createRadialGradient(x, y, 4, x, y, r);
         grad.addColorStop(0, "rgba(244, 63, 94, 0.55)");
         grad.addColorStop(0.55, "rgba(225, 29, 72, 0.24)");
         grad.addColorStop(1, "rgba(225, 29, 72, 0.0)");
         ctx.fillStyle = grad;
         ctx.beginPath();
-        ctx.arc(h.x, h.y, h.r, 0, Math.PI * 2);
+        ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fill();
 
         // Swirling wind arcs
-        ctx.translate(h.x, h.y);
-        ctx.rotate(h.phase * 2.2);
+        ctx.translate(x, y);
+        ctx.rotate(phase * 2.2);
         ctx.strokeStyle = "rgba(251, 113, 133, 0.85)";
         ctx.lineWidth = 2;
         for (let i = 0; i < 3; i++) {
           ctx.rotate((Math.PI * 2) / 3);
           ctx.beginPath();
-          ctx.arc(0, 0, h.r * 0.68, 0, Math.PI * 0.55);
+          ctx.arc(0, 0, r * 0.68, 0, Math.PI * 0.55);
           ctx.stroke();
         }
         // Center warning eye
@@ -840,27 +867,27 @@
         ctx.fill();
       } else {
         // Pulsing lightning strike telegraph hazard
-        const pulse = 0.5 + 0.5 * Math.sin(h.phase * 4);
+        const pulse = 0.5 + 0.5 * Math.sin(phase * 2.5);
         ctx.fillStyle = `rgba(245, 158, 11, ${0.12 + pulse * 0.14})`;
         ctx.beginPath();
-        ctx.arc(h.x, h.y, h.r, 0, Math.PI * 2);
+        ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fill();
 
         ctx.strokeStyle = `rgba(251, 191, 36, ${0.5 + pulse * 0.45})`;
         ctx.lineWidth = 2;
         ctx.setLineDash([5, 5]);
         ctx.beginPath();
-        ctx.arc(h.x, h.y, h.r * (0.72 + pulse * 0.22), 0, Math.PI * 2);
+        ctx.arc(x, y, r * (0.72 + pulse * 0.22), 0, Math.PI * 2);
         ctx.stroke();
 
         // Inner danger diamond
         ctx.setLineDash([]);
         ctx.fillStyle = "#fde047";
         ctx.beginPath();
-        ctx.moveTo(h.x, h.y - 7);
-        ctx.lineTo(h.x + 7, h.y);
-        ctx.lineTo(h.x, h.y + 7);
-        ctx.lineTo(h.x - 7, h.y);
+        ctx.moveTo(x, y - 7);
+        ctx.lineTo(x + 7, y);
+        ctx.lineTo(x, y + 7);
+        ctx.lineTo(x - 7, y);
         ctx.closePath();
         ctx.fill();
       }

@@ -104,11 +104,95 @@
     );
   }
 
+  /**
+   * Reusable Storm Cell hazard data model (pure data + update/collision helpers, zero rendering).
+   */
+  function createStormCellModel(options = {}) {
+    const x = options.x ?? 0;
+    const y = options.y ?? 0;
+    const radius = options.radius ?? 42;
+    const vx = options.vx ?? 0;
+    const vy = options.vy ?? 0;
+
+    return {
+      id: options.id ?? "storm-cell",
+      type: options.type ?? "vortex", // "vortex" | "strike"
+      position: { x, y },
+      origin: { x, y },
+      radius,
+      collisionBounds: {
+        type: "circle",
+        x,
+        y,
+        r: radius,
+      },
+      velocity: { vx, vy },
+      pattern: {
+        kind: options.patternKind ?? "orbit", // "orbit" | "patrol" | "sine" | "pulse"
+        amplitudeX: options.amplitudeX ?? 36,
+        amplitudeY: options.amplitudeY ?? 18,
+        speed: options.speed ?? 0.8,
+        phase: options.phase ?? 0,
+      },
+      active: options.active ?? true,
+    };
+  }
+
+  function updateStormCell(cell, dt, bounds) {
+    if (!cell.active) return;
+
+    cell.pattern.phase += dt * cell.pattern.speed;
+    const p = cell.pattern;
+
+    if (p.kind === "orbit") {
+      const nextX = cell.origin.x + Math.sin(p.phase) * p.amplitudeX;
+      const nextY = cell.origin.y + Math.cos(p.phase * 0.8) * p.amplitudeY;
+      cell.velocity.vx = dt > 0 ? (nextX - cell.position.x) / dt : 0;
+      cell.velocity.vy = dt > 0 ? (nextY - cell.position.y) / dt : 0;
+      cell.position.x = nextX;
+      cell.position.y = nextY;
+    } else if (p.kind === "patrol") {
+      cell.position.x += cell.velocity.vx * dt;
+      cell.position.y += cell.velocity.vy * dt;
+
+      if (bounds) {
+        if (cell.position.x - cell.radius < bounds.minX) {
+          cell.position.x = bounds.minX + cell.radius;
+          cell.velocity.vx = Math.abs(cell.velocity.vx);
+        } else if (cell.position.x + cell.radius > bounds.maxX) {
+          cell.position.x = bounds.maxX - cell.radius;
+          cell.velocity.vx = -Math.abs(cell.velocity.vx);
+        }
+        if (cell.position.y - cell.radius < bounds.minY) {
+          cell.position.y = bounds.minY + cell.radius;
+          cell.velocity.vy = Math.abs(cell.velocity.vy);
+        } else if (cell.position.y + cell.radius > bounds.maxY) {
+          cell.position.y = bounds.maxY - cell.radius;
+          cell.velocity.vy = -Math.abs(cell.velocity.vy);
+        }
+      }
+    } else if (p.kind === "sine") {
+      const nextX = cell.origin.x + Math.sin(p.phase) * p.amplitudeX;
+      const nextY = cell.origin.y + Math.sin(p.phase * 2) * p.amplitudeY;
+      cell.velocity.vx = dt > 0 ? (nextX - cell.position.x) / dt : 0;
+      cell.velocity.vy = dt > 0 ? (nextY - cell.position.y) / dt : 0;
+      cell.position.x = nextX;
+      cell.position.y = nextY;
+    }
+
+    // Keep collision bounds synced to position
+    cell.collisionBounds.x = cell.position.x;
+    cell.collisionBounds.y = cell.position.y;
+    cell.collisionBounds.r = cell.radius;
+  }
+
   window.StormModels = Object.freeze({
     createPlayerModel,
     syncPlayerBounds,
     createShelterModel,
     isPointInSafeZone,
     isPointNearEntrance,
+    createStormCellModel,
+    updateStormCell,
   });
 })();
