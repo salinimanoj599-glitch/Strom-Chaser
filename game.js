@@ -10,13 +10,51 @@
   }
 
   const overlay = document.getElementById("overlay");
+  const overlayTitle = document.getElementById("overlayTitle");
+  const overlaySubtitle = document.getElementById("overlaySubtitle");
+  const overlayHint = document.getElementById("overlayHint");
+  const levelGrid = document.getElementById("levelGrid");
+
   const startBtn = document.getElementById("startBtn");
+  const resumeBtn = document.getElementById("resumeBtn");
+  const nextLevelBtn = document.getElementById("nextLevelBtn");
+  const restartBtn = document.getElementById("restartBtn");
+  const levelSelectBtn = document.getElementById("levelSelectBtn");
+  const mainMenuBtn = document.getElementById("mainMenuBtn");
+  const hudPauseBtn = document.getElementById("hudPauseBtn");
+  const levelButtons = Array.from(document.querySelectorAll("[data-level]"));
+
   const hud = document.getElementById("hud");
+  const hudLevel = document.getElementById("hudLevel");
   const hudStatus = document.getElementById("hudStatus");
   const hudTime = document.getElementById("hudTime");
 
+  const TOTAL_LEVELS = 3;
+
+  const STATES = Object.freeze({
+    TITLE: "TITLE",
+    LEVEL_SELECT: "LEVEL_SELECT",
+    PLAYING: "PLAYING",
+    PAUSED: "PAUSED",
+    LEVEL_COMPLETE: "LEVEL_COMPLETE",
+    GAME_OVER: "GAME_OVER",
+    VICTORY: "VICTORY",
+  });
+
+  // Strict state transition table to prevent invalid state transitions
+  const ALLOWED_TRANSITIONS = Object.freeze({
+    [STATES.TITLE]: [STATES.LEVEL_SELECT, STATES.PLAYING],
+    [STATES.LEVEL_SELECT]: [STATES.TITLE, STATES.PLAYING],
+    [STATES.PLAYING]: [STATES.PAUSED, STATES.LEVEL_COMPLETE, STATES.GAME_OVER, STATES.VICTORY],
+    [STATES.PAUSED]: [STATES.PLAYING, STATES.LEVEL_SELECT, STATES.TITLE],
+    [STATES.LEVEL_COMPLETE]: [STATES.PLAYING, STATES.LEVEL_SELECT, STATES.TITLE, STATES.VICTORY],
+    [STATES.GAME_OVER]: [STATES.PLAYING, STATES.LEVEL_SELECT, STATES.TITLE],
+    [STATES.VICTORY]: [STATES.PLAYING, STATES.LEVEL_SELECT, STATES.TITLE],
+  });
+
   const state = {
-    mode: "menu", // "menu" | "playing" | "paused"
+    mode: STATES.TITLE,
+    currentLevel: 1,
     elapsed: 0,
     lastFrame: 0,
     rafId: null,
