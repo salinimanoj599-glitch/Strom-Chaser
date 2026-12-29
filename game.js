@@ -2,7 +2,12 @@
   "use strict";
 
   const canvas = document.getElementById("gameCanvas");
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas ? canvas.getContext("2d", { alpha: false }) : null;
+
+  if (!canvas || !ctx) {
+    console.error("Storm Chaser: Failed to initialize 2D canvas context.");
+    return;
+  }
 
   const overlay = document.getElementById("overlay");
   const startBtn = document.getElementById("startBtn");
@@ -14,8 +19,10 @@
     mode: "menu", // "menu" | "playing" | "paused"
     elapsed: 0,
     lastFrame: 0,
+    rafId: null,
     width: 0,
     height: 0,
+    dpr: 1,
     lightningAlpha: 0,
     nextLightningIn: 4,
     keys: new Set(),
@@ -23,13 +30,29 @@
   };
 
   function resize() {
+    const rect = canvas.getBoundingClientRect();
+    const cssWidth = Math.max(1, Math.floor(rect.width || window.innerWidth));
+    const cssHeight = Math.max(1, Math.floor(rect.height || window.innerHeight));
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    state.width = window.innerWidth;
-    state.height = window.innerHeight;
-    canvas.width = Math.floor(state.width * dpr);
-    canvas.height = Math.floor(state.height * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    initRain();
+
+    const backingWidth = Math.floor(cssWidth * dpr);
+    const backingHeight = Math.floor(cssHeight * dpr);
+
+    if (
+      canvas.width !== backingWidth ||
+      canvas.height !== backingHeight ||
+      state.dpr !== dpr
+    ) {
+      canvas.width = backingWidth;
+      canvas.height = backingHeight;
+      state.width = cssWidth;
+      state.height = cssHeight;
+      state.dpr = dpr;
+      initRain();
+    }
+
+    // Keep drawing coordinates in crisp CSS pixels scaled by DPR
+    ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
   }
 
   function initRain() {
@@ -161,15 +184,32 @@
 
   function loop(now) {
     if (!state.lastFrame) state.lastFrame = now;
-    const dt = Math.min((now - state.lastFrame) / 1000, 0.05);
+    const dt = Math.min(Math.max((now - state.lastFrame) / 1000, 0), 0.05);
     state.lastFrame = now;
 
     update(dt);
     render();
-    requestAnimationFrame(loop);
+
+    state.rafId = requestAnimationFrame(loop);
+  }
+
+  function startLoop() {
+    if (state.rafId !== null) return; // Prevent duplicate animation loops
+    state.lastFrame = 0;
+    state.rafId = requestAnimationFrame(loop);
+  }
+
+  function stopLoop() {
+    if (state.rafId === null) return;
+    cancelAnimationFrame(state.rafId);
+    state.rafId = null;
   }
 
   // Event listeners
+  if (typeof ResizeObserver === "function") {
+    const resizeObserver = new ResizeObserver(resize);
+    resizeObserver.observe(canvas);
+  }
   window.addEventListener("resize", resize);
   startBtn.addEventListener("click", startOrResume);
 
@@ -194,8 +234,16 @@
     state.keys.delete(event.code);
   });
 
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      stopLoop();
+    } else {
+      startLoop();
+    }
+  });
+
   // Boot
   resize();
   setMode("menu");
-  requestAnimationFrame(loop);
+  startLoop();
 })();
