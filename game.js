@@ -245,16 +245,29 @@
         speed: 1.0 * speedScale,
         phase: 2.1,
       }),
-      createStormCellModel({
-        id: "cell-strike-1",
-        type: "strike",
-        x: width * 0.25,
-        y: playTop + playH * 0.58,
-        radius: 28,
-        patternKind: "pulse",
-        speed: 1.8 * speedScale,
-        phase: 0.8,
-      }),
+      // Level 2: extra moving environmental danger zone (telegraphed drifting strike cell)
+      ...(state.currentLevel >= 2
+        ? [
+            createStormCellModel({
+              id: "cell-drift-strike",
+              type: "strike",
+              x: width * 0.48,
+              y: playTop + playH * 0.50,
+              radius: 30,
+              vx: 46 * speedScale,
+              vy: 0,
+              patternKind: "horizontal-patrol",
+              movementBounds: {
+                minX: width * 0.28,
+                maxX: width * 0.72,
+                minY: playTop + 16,
+                maxY: playBottom - 16,
+              },
+              speed: 2.2 * speedScale,
+              phase: 1.5,
+            }),
+          ]
+        : []),
     ];
   }
 
@@ -316,9 +329,9 @@
     hudTime.textContent = formatTime(state.elapsed);
     if (hudObjective) {
       if (state.currentLevel === 2) {
-        const done = state.activatedShelters.size;
-        hudObjective.textContent =
-          done >= 2 ? "2/2 COMPLETE" : `${done}/2 EITHER SHELTER`;
+        const northDone = state.activatedShelters.has("shelter-north") ? "✓" : "○";
+        const southDone = state.activatedShelters.has("shelter-south") ? "✓" : "○";
+        hudObjective.textContent = `N:${northDone}  S:${southDone}`;
       } else {
         hudObjective.textContent =
           state.routeStep === 0 ? "1/2 SHELTER A" : "2/2 FINAL SHELTER";
@@ -577,12 +590,16 @@
           if (count < 2) {
             state.score += 150;
             if (hudScore) hudScore.textContent = String(state.score);
-            if (hudObjective) hudObjective.textContent = "1/2 REMAINING";
+            if (hudObjective) {
+              const northDone = state.activatedShelters.has("shelter-north") ? "✓" : "○";
+              const southDone = state.activatedShelters.has("shelter-south") ? "✓" : "○";
+              hudObjective.textContent = `N:${northDone}  S:${southDone}`;
+            }
             showCheckpointBanner("1/2 REACHED (+150) — VISIT THE OTHER SHELTER");
           } else {
             state.score += 250;
             if (hudScore) hudScore.textContent = String(state.score);
-            if (hudObjective) hudObjective.textContent = "2/2 COMPLETE";
+            if (hudObjective) hudObjective.textContent = "N:✓  S:✓";
             transitionTo(STATES.LEVEL_COMPLETE);
             return;
           }
@@ -1057,6 +1074,24 @@
         ctx.beginPath();
         ctx.arc(0, 0, 5, 0, Math.PI * 2);
         ctx.fill();
+        ctx.restore();
+
+        // Telegraph movement direction arrow so players can anticipate hazard paths
+        const speedMag = Math.hypot(h.velocity.vx, h.velocity.vy);
+        if (speedMag > 4) {
+          const dirAngle = Math.atan2(h.velocity.vy, h.velocity.vx);
+          const tipX = x + Math.cos(dirAngle) * (r + 12);
+          const tipY = y + Math.sin(dirAngle) * (r + 12);
+          ctx.save();
+          ctx.strokeStyle = "rgba(251, 113, 133, 0.7)";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(x + Math.cos(dirAngle) * (r - 2), y + Math.sin(dirAngle) * (r - 2));
+          ctx.lineTo(tipX, tipY);
+          ctx.stroke();
+          ctx.restore();
+        }
+        continue;
       } else {
         // Pulsing lightning strike telegraph hazard
         const pulse = 0.5 + 0.5 * Math.sin(phase * 2.5);
