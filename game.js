@@ -128,29 +128,55 @@
       alpha: 0.06 + Math.random() * 0.07,
     }));
 
-    // Two-step shelter route: Step 1 = SHELTER A (midpoint), Step 2 = SHELTER B (final)
-    state.shelters = [
-      createShelterModel({
-        id: "shelter-a",
-        label: "SHELTER A (1/2)",
-        x: width * 0.46,
-        y: playTop + playH * 0.50,
-        w: 88,
-        h: 54,
-        safeRadius: 70,
-        state: "open",
-      }),
-      createShelterModel({
-        id: "shelter-b",
-        label: "SHELTER B (FINAL)",
-        x: width * 0.84,
-        y: playTop + playH * 0.50,
-        w: 94,
-        h: 58,
-        safeRadius: 74,
-        state: state.routeStep >= 1 ? "open" : "locked",
-      }),
-    ];
+    if (state.currentLevel === 2) {
+      // Level 2: Two simultaneous shelter targets — visit BOTH in EITHER ORDER
+      state.shelters = [
+        createShelterModel({
+          id: "shelter-north",
+          label: "SHELTER NORTH (ANY ORDER)",
+          x: width * 0.68,
+          y: playTop + playH * 0.24,
+          w: 90,
+          h: 54,
+          safeRadius: 68,
+          state: "open",
+        }),
+        createShelterModel({
+          id: "shelter-south",
+          label: "SHELTER SOUTH (ANY ORDER)",
+          x: width * 0.68,
+          y: playTop + playH * 0.76,
+          w: 90,
+          h: 54,
+          safeRadius: 68,
+          state: "open",
+        }),
+      ];
+    } else {
+      // Level 1 (and Level 3 default): Two-step sequential route
+      state.shelters = [
+        createShelterModel({
+          id: "shelter-a",
+          label: "SHELTER A (1/2)",
+          x: width * 0.46,
+          y: playTop + playH * 0.50,
+          w: 88,
+          h: 54,
+          safeRadius: 70,
+          state: "open",
+        }),
+        createShelterModel({
+          id: "shelter-b",
+          label: "SHELTER B (FINAL)",
+          x: width * 0.84,
+          y: playTop + playH * 0.50,
+          w: 94,
+          h: 58,
+          safeRadius: 74,
+          state: state.routeStep >= 1 ? "open" : "locked",
+        }),
+      ];
+    }
 
     // Guiding static obstacles that frame two clear lanes without blocking every route
     state.obstacles = [
@@ -289,8 +315,14 @@
     if (hudShelter) hudShelter.textContent = state.currentShelterName;
     hudTime.textContent = formatTime(state.elapsed);
     if (hudObjective) {
-      hudObjective.textContent =
-        state.routeStep === 0 ? "1/2 SHELTER A" : "2/2 FINAL SHELTER";
+      if (state.currentLevel === 2) {
+        const done = state.activatedShelters.size;
+        hudObjective.textContent =
+          done >= 2 ? "2/2 COMPLETE" : `${done}/2 EITHER SHELTER`;
+      } else {
+        hudObjective.textContent =
+          state.routeStep === 0 ? "1/2 SHELTER A" : "2/2 FINAL SHELTER";
+      }
     }
 
     // Default visibility reset
@@ -536,41 +568,63 @@
       s.state = inside ? "occupied" : "open";
     }
 
-    // Two-step route progression with double-activation guard
-    const firstShelter = state.shelters[0];
-    const finalShelter = state.shelters[1];
-    if (
-      state.routeStep === 0 &&
-      firstShelter &&
-      activeSafeZones.includes(firstShelter) &&
-      !state.activatedShelters.has(firstShelter.id)
-    ) {
-      state.activatedShelters.add(firstShelter.id);
-      state.score += 100;
-      if (hudScore) hudScore.textContent = String(state.score);
-      state.routeStep = 1;
-      if (finalShelter) {
-        finalShelter.state = "open";
+    if (state.currentLevel === 2) {
+      // Level 2 rule: both simultaneous shelters must be visited, in either order
+      for (const s of activeSafeZones) {
+        if (!state.activatedShelters.has(s.id)) {
+          state.activatedShelters.add(s.id);
+          const count = state.activatedShelters.size;
+          if (count < 2) {
+            state.score += 150;
+            if (hudScore) hudScore.textContent = String(state.score);
+            if (hudObjective) hudObjective.textContent = "1/2 REMAINING";
+            showCheckpointBanner("1/2 REACHED (+150) — VISIT THE OTHER SHELTER");
+          } else {
+            state.score += 250;
+            if (hudScore) hudScore.textContent = String(state.score);
+            if (hudObjective) hudObjective.textContent = "2/2 COMPLETE";
+            transitionTo(STATES.LEVEL_COMPLETE);
+            return;
+          }
+        }
       }
-      if (hudObjective) {
-        hudObjective.textContent = "2/2 FINAL SHELTER";
+    } else {
+      // Level 1 (and Level 3 default): Two-step sequential progression with double-activation guard
+      const firstShelter = state.shelters[0];
+      const finalShelter = state.shelters[1];
+      if (
+        state.routeStep === 0 &&
+        firstShelter &&
+        activeSafeZones.includes(firstShelter) &&
+        !state.activatedShelters.has(firstShelter.id)
+      ) {
+        state.activatedShelters.add(firstShelter.id);
+        state.score += 100;
+        if (hudScore) hudScore.textContent = String(state.score);
+        state.routeStep = 1;
+        if (finalShelter) {
+          finalShelter.state = "open";
+        }
+        if (hudObjective) {
+          hudObjective.textContent = "2/2 FINAL SHELTER";
+        }
+        showCheckpointBanner("CHECKPOINT 1/2 REACHED (+100) — HEAD TO SHELTER B");
+      } else if (
+        state.routeStep === 1 &&
+        finalShelter &&
+        activeSafeZones.includes(finalShelter) &&
+        !state.activatedShelters.has(finalShelter.id)
+      ) {
+        state.activatedShelters.add(finalShelter.id);
+        state.score += 250;
+        if (hudScore) hudScore.textContent = String(state.score);
+        if (state.currentLevel >= TOTAL_LEVELS) {
+          transitionTo(STATES.VICTORY);
+        } else {
+          transitionTo(STATES.LEVEL_COMPLETE);
+        }
+        return;
       }
-      showCheckpointBanner("CHECKPOINT 1/2 REACHED (+100) — HEAD TO SHELTER B");
-    } else if (
-      state.routeStep === 1 &&
-      finalShelter &&
-      activeSafeZones.includes(finalShelter) &&
-      !state.activatedShelters.has(finalShelter.id)
-    ) {
-      state.activatedShelters.add(finalShelter.id);
-      state.score += 250;
-      if (hudScore) hudScore.textContent = String(state.score);
-      if (state.currentLevel >= TOTAL_LEVELS) {
-        transitionTo(STATES.VICTORY);
-      } else {
-        transitionTo(STATES.LEVEL_COMPLETE);
-      }
-      return;
     }
 
     // Centralized storm cell hazard collision check (shelters protect the player)
