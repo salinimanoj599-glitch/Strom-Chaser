@@ -59,11 +59,16 @@
     createPlayerModel,
     syncPlayerBounds,
     createShelterModel,
-    isPointInSafeZone,
     isPointNearEntrance,
     createStormCellModel,
     updateStormCell,
   } = window.StormModels;
+
+  const {
+    checkStormHazardCollisions,
+    checkSafeZoneMembership,
+    resolveObstacleCollisions,
+  } = window.StormCollision;
 
   const state = {
     mode: STATES.TITLE,
@@ -488,13 +493,28 @@
     p.position.y += p.velocity.vy * dt;
     clampPlayer();
 
-    // Update shelter occupancy and player state from pure data helpers
-    let inShelterZone = false;
+    // Centralized obstacle collision resolution (boulders & debris)
+    resolveObstacleCollisions(p, state.obstacles, syncPlayerBounds);
+    clampPlayer();
+
+    // Centralized safe-zone membership check
+    const activeSafeZones = checkSafeZoneMembership(p.position, state.shelters);
+    const inShelterZone = activeSafeZones.length > 0;
     for (const s of state.shelters) {
-      const inside = isPointInSafeZone(s, p.position.x, p.position.y);
+      const inside = activeSafeZones.includes(s);
       const nearDoor = isPointNearEntrance(s, p.position.x, p.position.y, 16);
       s.state = inside || nearDoor ? "occupied" : "open";
-      if (inside) inShelterZone = true;
+    }
+
+    // Centralized storm cell hazard collision check (shelters protect the player)
+    const hazardHits = inShelterZone
+      ? []
+      : checkStormHazardCollisions(p.collisionBounds, state.hazards);
+
+    if (hazardHits.length > 0) {
+      p.state = "hit";
+      transitionTo(STATES.GAME_OVER);
+      return;
     }
 
     if (inShelterZone) {
